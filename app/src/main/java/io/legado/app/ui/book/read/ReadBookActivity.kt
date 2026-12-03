@@ -92,6 +92,7 @@ import io.legado.app.ui.book.source.edit.BookSourceEditActivity
 import io.legado.app.ui.book.toc.TocActivityResult
 import io.legado.app.ui.book.toc.rule.TxtTocRuleDialog
 import io.legado.app.ui.browser.WebViewActivity
+import io.legado.app.ui.character.CharacterCardDialog
 import io.legado.app.ui.dict.DictDialog
 import io.legado.app.ui.file.HandleFileContract
 import io.legado.app.ui.login.SourceLoginActivity
@@ -890,6 +891,22 @@ class ReadBookActivity : BaseReadBookActivity(),
 
             R.id.menu_dict -> {
                 showDialogFragment(DictDialog(selectedText))
+                return true
+            }
+
+            R.id.menu_character -> {
+                val name = selectedText.trim().trim {
+                    it.isWhitespace() || it in "，。、；：！？…·,.!?;:“”‘’\"'「」『』【】《》〈〉()（）[]［］"
+                }
+                if (name.isEmpty()) {
+                    toastOnUi(R.string.character_invalid_selection)
+                    return true
+                }
+                val pageText = runCatching {
+                    val page = binding.readView.getCurVisiblePage()
+                    page.lines.joinToString("\n") { it.text }
+                }.getOrDefault("")
+                showDialogFragment(CharacterCardDialog(name, pageText))
                 return true
             }
         }

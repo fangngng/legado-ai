@@ -1,0 +1,345 @@
+package io.legado.app.ui.character
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.TextPaint
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
+import android.text.style.URLSpan
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.viewModels
+import io.legado.app.R
+import io.legado.app.base.BaseDialogFragment
+import io.legado.app.data.entities.CharacterCard
+import io.legado.app.databinding.DialogCharacterCardBinding
+import io.legado.app.help.ai.AiClient
+import io.legado.app.help.ai.CharacterAnalyzer
+import io.legado.app.model.ReadBook
+import io.legado.app.utils.setHtml
+import io.legado.app.utils.setLayout
+import io.legado.app.utils.showDialogFragment
+import io.legado.app.utils.toastOnUi
+import io.legado.app.utils.viewbindingdelegate.viewBinding
+import io.legado.app.utils.visible
+import io.legado.app.utils.invisible
+import io.legado.app.utils.gone
+
+/**
+ * 人物卡片：划词后查看人物信息、关系与当前状态
+ */
+class CharacterCardDialog() : BaseDialogFragment(R.layout.dialog_character_card) {
+
+    constructor(name: String, pageText: String = "") : this() {
+        arguments = Bundle().apply {
+            putString("name", name)
+            putString("page_text", pageText)
+        }
+    }
+
+    private val viewModel by viewModels<CharacterViewModel>()
+    private val binding by viewBinding(DialogCharacterCardBinding::bind)
+
+    private var name: String = ""
+    private var pageText: String = ""
+    private var currentCard: CharacterCard? = null
+
+    override fun onStart() {
+        super.onStart()
+        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    override fun onFragmentCreated(view: View, savedInstanceState: Bundle?) {
+        name = arguments?.getString("name").orEmpty().trim()
+        pageText = arguments?.getString("page_text").orEmpty()
+        if (name.isEmpty()) {
+            toastOnUi(R.string.cannot_empty)
+            dismiss()
+            return
+        }
+        binding.tvTitle.text = name
+        binding.tvRefresh.setOnClickListener { analyze(force = true) }
+        binding.tvEdit.setOnClickListener { editCard() }
+        binding.tvShare.setOnClickListener { shareCard() }
+        binding.tvDelete.setOnClickListener { confirmDelete() }
+        binding.tvConfig.setOnClickListener {
+            AiConfigDialog.onSaved = { analyze(force = true) }
+            showDialogFragment(AiConfigDialog())
+        }
+        binding.tvGraph.setOnClickListener {
+            val bookUrl = ReadBook.book?.bookUrl ?: ""
+            if (bookUrl.isEmpty()) {
+                toastOnUi(R.string.character_graph_empty)
+            } else {
+                showDialogFragment(CharacterGraphDialog(bookUrl))
+            }
+        }
+        loadCacheThenAnalyze()
+    }
+
+    private fun loadCacheThenAnalyze() {
+        val bookUrl = ReadBook.book?.bookUrl ?: ""
+        if (bookUrl.isEmpty()) {
+            analyze(force = false)
+            return
+        }
+        viewModel.getCached(bookUrl, name) { cached ->
+            if (cached != null) {
+                render(cached, fromCache = true)
+            } else if (AiClient.isConfigured) {
+                analyze(force = false)
+            } else {
+                showNotConfigured()
+            }
+        }
+    }
+
+    private fun showNotConfigured() {
+        binding.tvContent.setHtml("<p>${getString(R.string.ai_not_configured)}</p>")
+        binding.tvContent.visible()
+        binding.tvProgress.text = ""
+    }
+
+    private fun analyze(force: Boolean) {
+        if (!AiClient.isConfigured) {
+            showNotConfigured()
+            return
+        }
+        val book = ReadBook.book
+        val textChapter = ReadBook.curTextChapter
+        val context = CharacterAnalyzer.Context(
+            bookName = book?.name.orEmpty(),
+            author = book?.author.orEmpty(),
+            chapterIndex = ReadBook.durChapterIndex,
+            chapterCount = ReadBook.chapterSize,
+            chapterTitle = textChapter?.title ?: textChapter?.chapter?.title.orEmpty(),
+            selectedText = name,
+            pageText = pageText
+        )
+        binding.rotateLoading.visible()
+        if (!force) binding.tvContent.gone()
+        viewModel.analyze(
+            context = context,
+            bookUrl = book?.bookUrl ?: "",
+            onSuccess = { card ->
+                binding.rotateLoading.invisible()
+                binding.tvContent.visible()
+                render(card, fromCache = false)
+            },
+            onError = { e ->
+                binding.rotateLoading.invisible()
+                binding.tvContent.visible()
+                val hint = e.localizedMessage ?: "ERROR"
+                binding.tvContent.setHtml(
+                    "<p><b>${getString(R.string.analysis_failed)}</b></p><p>${escape(hint)}</p>"
+                )
+            }
+        )
+    }
+
+    private fun render(card: CharacterCard, fromCache: Boolean) {
+        currentCard = card
+        binding.tvTitle.text = card.name.ifEmpty { name }
+        val state = if (fromCache) getString(R.string.character_cached)
+        else getString(R.string.character_updated)
+        val chapter = card.spoilerChapterTitle
+        binding.tvProgress.text = buildString {
+            append("${getString(R.string.character_status)}：")
+            append("第${card.spoilerChapterIndex + 1}章")
+            if (chapter.isNotEmpty()) append("「$chapter」")
+            append(" · $state")
+        }
+        val aliases = CharacterAnalyzer.parseAliases(card)
+        val relations = CharacterAnalyzer.parseRelations(card)
+        val html = buildString {
+            if (aliases.isNotEmpty()) {
+                append("<p><b>${getString(R.string.character_aliases)}：</b>")
+                append(aliases.joinToString("、") { escape(it) })
+                append("</p>")
+            }
+            if (card.courtesyName.isNotEmpty()) {
+                append("<p><b>${getString(R.string.character_courtesy_name)}：</b>")
+                append(escape(card.courtesyName))
+                append("</p>")
+            }
+            if (card.surname.isNotEmpty()) {
+                append("<p><b>${getString(R.string.character_surname)}：</b>")
+                append(escape(card.surname))
+                append("</p>")
+            }
+            if (card.clan.isNotEmpty()) {
+                append("<p><b>${getString(R.string.character_clan)}：</b>")
+                append(escape(card.clan))
+                append("</p>")
+            }
+            if (card.identity.isNotEmpty()) {
+                append("<p><b>${getString(R.string.character_identity)}：</b>")
+                append(escape(card.identity))
+                append("</p>")
+            }
+            if (card.title.isNotEmpty()) {
+                append("<p><b>${getString(R.string.character_title)}：</b>")
+                append(escape(card.title))
+                append("</p>")
+            }
+            if (card.personality.isNotEmpty()) {
+                append("<p><b>${getString(R.string.character_personality)}：</b>")
+                append(escape(card.personality))
+                append("</p>")
+            }
+            if (card.status.isNotEmpty()) {
+                append("<p><b>${getString(R.string.character_status)}：</b>")
+                append(escape(card.status))
+                append("</p>")
+            }
+            if (relations.isNotEmpty()) {
+                append("<p><b>${getString(R.string.character_relations)}：</b></p><ul>")
+                relations.filter { it.target.isNotBlank() }.forEach {
+                    append("<li>")
+                    if (it.target != card.name) {
+                        append("<a href=\"character:${Uri.encode(it.target)}\">${escape(it.target)}</a>")
+                    } else {
+                        append(escape(it.target))
+                    }
+                    if (it.type.isNotBlank()) append("（${escape(it.type)}）")
+                    if (it.note.isNotBlank()) append("：${escape(it.note)}")
+                    append("</li>")
+                }
+                append("</ul>")
+            }
+        }
+        binding.tvContent.setHtml(html.ifEmpty { "<p>${getString(R.string.character_empty_result)}</p>" })
+        bindRelationLinks()
+    }
+
+    /** 关系人名可点击，跳转到对应人物的人物卡 */
+    private fun bindRelationLinks() {
+        // TextView 回读的 text 是不可变 SpannedString，替换 span 需先复制为可变副本
+        val text = SpannableStringBuilder(binding.tvContent.text ?: return)
+        val urlSpans = text.getSpans(0, text.length, URLSpan::class.java)
+            .filter { it.url.startsWith("character:") }
+        if (urlSpans.isEmpty()) {
+            binding.tvContent.movementMethod = null
+            return
+        }
+        val linkColor = ContextCompat.getColor(requireContext(), R.color.accent)
+        urlSpans.forEach { span ->
+            val target = Uri.decode(span.url.removePrefix("character:"))
+            val start = text.getSpanStart(span)
+            val end = text.getSpanEnd(span)
+            val flags = text.getSpanFlags(span)
+            text.removeSpan(span)
+            text.setSpan(object : ClickableSpan() {
+                override fun onClick(widget: View) {
+                    openCharacter(target)
+                }
+
+                override fun updateDrawState(ds: TextPaint) {
+                    super.updateDrawState(ds)
+                    ds.color = linkColor
+                    ds.isUnderlineText = true
+                }
+            }, start, end, flags)
+        }
+        binding.tvContent.setText(text, TextView.BufferType.SPANNABLE)
+        binding.tvContent.movementMethod = LinkMovementMethod.getInstance()
+    }
+
+    private fun openCharacter(target: String) {
+        if (target.isBlank() || target == currentCard?.name) return
+        showDialogFragment(CharacterCardDialog(target))
+    }
+
+    private fun editCard() {
+        val card = currentCard
+        if (card == null) {
+            toastOnUi(R.string.character_share_empty)
+            return
+        }
+        CharacterEditDialog.onSaved = { updated -> render(updated, fromCache = true) }
+        showDialogFragment(CharacterEditDialog(card))
+    }
+
+    private fun shareCard() {
+        val card = currentCard
+        if (card == null) {
+            toastOnUi(R.string.character_share_empty)
+            return
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, shareText(card))
+        }
+        startActivity(Intent.createChooser(intent, getString(R.string.character_share_chooser)))
+    }
+
+    private fun shareText(card: CharacterCard): String = buildString {
+        append(card.name)
+        val aliases = CharacterAnalyzer.parseAliases(card)
+        if (aliases.isNotEmpty()) append("（").append(aliases.joinToString("、")).append("）")
+        append('\n')
+        if (card.courtesyName.isNotEmpty()) {
+            append(getString(R.string.character_courtesy_name)).append("：").append(card.courtesyName).append('\n')
+        }
+        if (card.surname.isNotEmpty()) {
+            append(getString(R.string.character_surname)).append("：").append(card.surname).append('\n')
+        }
+        if (card.clan.isNotEmpty()) {
+            append(getString(R.string.character_clan)).append("：").append(card.clan).append('\n')
+        }
+        if (card.identity.isNotEmpty()) {
+            append(getString(R.string.character_identity)).append("：").append(card.identity).append('\n')
+        }
+        if (card.title.isNotEmpty()) {
+            append(getString(R.string.character_title)).append("：").append(card.title).append('\n')
+        }
+        if (card.personality.isNotEmpty()) {
+            append(getString(R.string.character_personality)).append("：").append(card.personality).append('\n')
+        }
+        if (card.status.isNotEmpty()) {
+            append(getString(R.string.character_status)).append("：").append(card.status).append('\n')
+        }
+        val relations = CharacterAnalyzer.parseRelations(card).filter { it.target.isNotBlank() }
+        if (relations.isNotEmpty()) {
+            append(getString(R.string.character_relations)).append(":\n")
+            relations.forEach {
+                append("- ").append(it.target)
+                if (it.type.isNotBlank()) append("（").append(it.type).append("）")
+                if (it.note.isNotBlank()) append("：").append(it.note)
+                append('\n')
+            }
+        }
+        append("——第${card.spoilerChapterIndex + 1}章")
+        if (card.spoilerChapterTitle.isNotEmpty()) {
+            append("「").append(card.spoilerChapterTitle).append("」")
+        }
+    }
+
+    private fun confirmDelete() {
+        val card = currentCard
+        if (card == null) {
+            toastOnUi(R.string.character_share_empty)
+            return
+        }
+        val bookUrl = card.bookUrl.ifEmpty { ReadBook.book?.bookUrl.orEmpty() }
+        if (bookUrl.isEmpty()) return
+        AlertDialog.Builder(requireContext())
+            .setMessage(getString(R.string.character_delete_confirm, card.name.ifEmpty { name }))
+            .setPositiveButton(R.string.ok) { _, _ ->
+                viewModel.deleteCard(bookUrl, card.name) {
+                    toastOnUi(R.string.character_deleted)
+                    dismiss()
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun escape(s: String): String =
+        s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}

@@ -12,6 +12,7 @@ import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 import android.view.animation.Animation
 import android.widget.FrameLayout
 import android.widget.SeekBar
+import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
@@ -34,6 +35,7 @@ import io.legado.app.lib.theme.primaryColor
 import io.legado.app.lib.theme.primaryTextColor
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.browser.WebViewActivity
+import io.legado.app.ui.character.CharacterRosterDialog
 import io.legado.app.ui.widget.seekbar.SeekBarChangeListener
 import io.legado.app.utils.ColorUtils
 import io.legado.app.utils.ConstraintModify
@@ -47,6 +49,7 @@ import io.legado.app.utils.loadAnimation
 import io.legado.app.utils.modifyBegin
 import io.legado.app.utils.openUrl
 import io.legado.app.utils.putPrefBoolean
+import io.legado.app.utils.showDialogFragment
 import io.legado.app.utils.startActivity
 import io.legado.app.utils.visible
 import splitties.views.onClick
@@ -199,6 +202,8 @@ class ReadMenu @JvmOverloads constructor(
         fabAutoPage.setColorFilter(textColor)
         fabReplaceRule.backgroundTintList = bottomBackgroundList
         fabReplaceRule.setColorFilter(textColor)
+        fabCharacters.backgroundTintList = bottomBackgroundList
+        fabCharacters.setColorFilter(textColor)
         fabNightTheme.backgroundTintList = bottomBackgroundList
         fabNightTheme.setColorFilter(textColor)
         tvPre.setTextColor(textColor)
@@ -448,6 +453,16 @@ class ReadMenu @JvmOverloads constructor(
 
         //替换
         fabReplaceRule.setOnClickListener { callBack.openReplaceRule() }
+
+        //人物志
+        fabCharacters.setOnClickListener {
+            val bookUrl = ReadBook.book?.bookUrl.orEmpty()
+            if (bookUrl.isEmpty()) return@setOnClickListener
+            runMenuOut {
+                (context as? AppCompatActivity)
+                    ?.showDialogFragment(CharacterRosterDialog(bookUrl))
+            }
+        }
 
         //夜间模式
         fabNightTheme.setOnClickListener {
