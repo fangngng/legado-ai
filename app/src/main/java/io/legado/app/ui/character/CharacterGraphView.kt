@@ -63,6 +63,17 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
     private val chipRect = RectF()
     private val labelRects = ArrayList<RectF>()
 
+    /** 名称卡底色：背景混入 10% 前景色，与画布拉开层次（暗色下略亮、亮色下略暗） */
+    private val chipFillColor = blendColor(fillColor, textColor, 0.10f)
+    private val chipBorderColor = blendColor(fillColor, textColor, 0.30f)
+
+    private fun blendColor(base: Int, overlay: Int, ratio: Float): Int {
+        val r = ((base shr 16 and 0xFF) * (1 - ratio) + (overlay shr 16 and 0xFF) * ratio).toInt()
+        val g = ((base shr 8 and 0xFF) * (1 - ratio) + (overlay shr 8 and 0xFF) * ratio).toInt()
+        val b = ((base and 0xFF) * (1 - ratio) + (overlay and 0xFF) * ratio).toInt()
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
     private val nodeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = fillColor
         style = Paint.Style.FILL
@@ -70,23 +81,25 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
     private val nodeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = accentColor
         style = Paint.Style.STROKE
-        strokeWidth = 2f * density
+        strokeWidth = 1.4f * density
     }
     private val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = textColor
         textAlign = Paint.Align.CENTER
-        textSize = 11 * density
+        textSize = 11.5f * density
+        isFakeBoldText = true
     }
     private val edgeLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        textSize = 9 * density
+        textSize = 10 * density
+        isFakeBoldText = true
     }
     private val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = (fillColor and 0x00FFFFFF) or (0xF0 shl 24)
+        color = (chipFillColor and 0x00FFFFFF) or (0xF2 shl 24)
         style = Paint.Style.FILL
     }
     private val chipStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = (lineColor and 0x00FFFFFF) or (50 shl 24)
+        color = (chipBorderColor and 0x00FFFFFF) or (0x66 shl 24)
         style = Paint.Style.STROKE
         strokeWidth = 0.8f * density
     }
@@ -137,14 +150,17 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
 
     private fun edgePaint(color: Int): Paint = edgePaintCache.getOrPut(color) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = (color and 0x00FFFFFF) or (150 shl 24)
-            strokeWidth = 1.4f * density
+            this.color = (color and 0x00FFFFFF) or (110 shl 24)
+            strokeWidth = 0.7f * density
             style = Paint.Style.STROKE
         }
     }
 
     private fun rawRadius(node: Node, maxDegree: Int): Float =
-        (13f + 9f * node.degree / maxDegree) * density
+        (7f + 11f * node.degree / maxDegree) * density
+
+    private fun nameTextSize(node: Node, maxDegree: Int): Float =
+        (10.5f + 3.5f * node.degree / maxDegree) * density
 
     private fun resetTransform() {
         scale = defaultScale
@@ -168,7 +184,7 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
             val node = nodeList[0]
             node.x = cx
             node.y = cy
-            node.radius = 20 * density
+            node.radius = 14 * density
             defaultScale = 1f
             resetTransform()
             return
@@ -199,7 +215,7 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
             adjacency.getOrPut(a.name) { mutableListOf() }.add(b)
             adjacency.getOrPut(b.name) { mutableListOf() }.add(a)
         }
-        val idealDist = sqrt(w.toDouble() * h / n).toFloat()
+        val idealDist = sqrt(w.toDouble() * h / n).toFloat() * 1.2f
         var seed = 0
         ordered.drop(hubCount).forEach { node ->
             val anchor = adjacency[node.name]
@@ -241,7 +257,7 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
                         d2 = dx * dx + dy * dy
                     }
                     val d = sqrt(d2)
-                    val force = idealDist * idealDist / d
+                    val force = idealDist * idealDist / d * 1.25f
                     dx = dx / d * force
                     dy = dy / d * force
                     dispX[i] += dx
@@ -284,7 +300,7 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
         // 防重叠：按节点半径保持最小间距（纵向额外留出标签空间）
         var collisionIter = 0
         var moved = true
-        while (moved && collisionIter < 60) {
+        while (moved && collisionIter < 120) {
             moved = false
             for (i in 0 until n) {
                 val a = nodeList[i]
@@ -340,8 +356,8 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
             node.y = node.y * fit + shiftY
             node.radius = rawRadius(node, maxDegree) * fit
         }
-        // 全览时若过小，初始按可读比例显示，可拖动探索；双击切换全览
-        defaultScale = (0.85f / fit).coerceIn(1f, 5f)
+        // 默认优先整图全览；仅当全览比例过小（超大图）时才放大到可读尺寸
+        defaultScale = (0.25f / fit).coerceIn(1f, 5f)
         resetTransform()
     }
 
@@ -371,10 +387,14 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
         text: String,
         centerX: Float,
         baselineY: Float,
-        textPaint: Paint
+        textPaint: Paint,
+        fillColor: Int = (chipFillColor and 0x00FFFFFF) or (0xF2 shl 24),
+        borderColor: Int = (chipBorderColor and 0x00FFFFFF) or (0x66 shl 24)
     ) {
         buildChipRect(text, centerX, baselineY, textPaint)
         val radius = 3.5f * density
+        chipPaint.color = fillColor
+        chipStrokePaint.color = borderColor
         canvas.drawRoundRect(chipRect, radius, radius, chipPaint)
         canvas.drawRoundRect(chipRect, radius, radius, chipStrokePaint)
         canvas.drawText(text, centerX, baselineY, textPaint)
@@ -413,7 +433,7 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
             canvas.drawLine(from.x, from.y, to.x, to.y, edgePaint(colorForType(edge.type)))
         }
         val inverseScale = 1f / scale
-        nodeStrokePaint.strokeWidth = 2f * density * inverseScale
+        nodeStrokePaint.strokeWidth = 1.4f * density * inverseScale
         nodeList.forEach { node ->
             val r = screenRadius(node) * inverseScale
             canvas.drawCircle(node.x, node.y, r, nodeFillPaint)
@@ -430,9 +450,11 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
             )
         }
 
-        // 节点名称：屏幕空间固定字号，碰撞则跳过（放大后逐一显现）
+        // 节点名称：屏幕空间字号随关系数放大，碰撞则跳过（放大后逐一显现）
         labelRects.clear()
+        val maxDegree = nodeList.maxOf { it.degree }.coerceAtLeast(1)
         screens.sortedByDescending { it.node.degree }.forEach { ns ->
+            namePaint.textSize = nameTextSize(ns.node, maxDegree)
             val baseline = ns.y + ns.radius + 2.5f * density + namePaint.textSize
             if (baseline - namePaint.textSize < -4 || baseline > height + 4) return@forEach
             val text = fitLabel(ns.node)
@@ -468,8 +490,17 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
                 if (intersectsAnyLabel(chipRect)) return@forEachIndexed
                 if (intersectsAnyNode(chipRect, screens)) return@forEachIndexed
                 labelRects.add(RectF(chipRect))
-                edgeLabelPaint.color = colorForType(edge.type)
-                drawChip(canvas, text, mx, baseline, edgeLabelPaint)
+                // 关系文案：语义色文字 + 同色系浅底，与中性色的名称卡区分
+                val typeColor = colorForType(edge.type)
+                val isNeutral = typeColor == neutralColor
+                val tint = if (isNeutral) lineColor else typeColor
+                edgeLabelPaint.color = tint
+                val fill = blendColor(chipFillColor, tint, if (isNeutral) 0f else 0.18f)
+                drawChip(
+                    canvas, text, mx, baseline, edgeLabelPaint,
+                    (fill and 0x00FFFFFF) or (0xF2 shl 24),
+                    (tint and 0x00FFFFFF) or (0x80 shl 24)
+                )
             }
         }
     }
@@ -530,7 +561,8 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                scale = if (abs(scale - defaultScale) < 0.05f) 1f else defaultScale
+                val zoomLevel = max(defaultScale, 2f)
+                scale = if (abs(scale - zoomLevel) < 0.05f) 1f else zoomLevel
                 offsetX = 0f
                 offsetY = 0f
                 invalidate()

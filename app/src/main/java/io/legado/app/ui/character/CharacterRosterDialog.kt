@@ -55,6 +55,9 @@ class CharacterRosterDialog() : BaseDialogFragment(R.layout.dialog_character_ros
             showDialogFragment(dialog)
         }
         binding.tvClose.setOnClickListener { dismiss() }
+        binding.tvConfig.setOnClickListener {
+            showDialogFragment(AiConfigDialog())
+        }
         binding.tvScan.setOnClickListener { startScan() }
         binding.tvGraph.setOnClickListener {
             val dialog = CharacterGraphDialog(bookUrl)
