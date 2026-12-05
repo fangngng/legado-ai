@@ -27,6 +27,8 @@ data class CharacterCard(
     var identity: String = "",
     var personality: String = "",
     var status: String = "",
+    @ColumnInfo(defaultValue = "''")
+    var resume: String = "",
     var relationsJson: String = "",
     var spoilerChapterIndex: Int = 0,
     var spoilerChapterTitle: String = "",

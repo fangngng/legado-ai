@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.widget.doOnTextChanged
 import androidx.fragment.app.viewModels
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -37,6 +38,7 @@ class CharacterRosterDialog() : BaseDialogFragment(R.layout.dialog_character_ros
     private val adapter = RosterAdapter()
     private var bookUrl = ""
     private var scanning = false
+    private var allCards: List<CharacterCard> = emptyList()
 
     override fun onStart() {
         super.onStart()
@@ -59,11 +61,15 @@ class CharacterRosterDialog() : BaseDialogFragment(R.layout.dialog_character_ros
             showDialogFragment(AiConfigDialog())
         }
         binding.tvScan.setOnClickListener { startScan() }
+        binding.tvMap.setOnClickListener {
+            showDialogFragment(CharacterMapDialog(bookUrl))
+        }
         binding.tvGraph.setOnClickListener {
             val dialog = CharacterGraphDialog(bookUrl)
             dialog.setOnDismissListener { loadCards() }
             showDialogFragment(dialog)
         }
+        binding.etSearch.doOnTextChanged { _, _, _, _ -> applyFilter() }
         loadCards()
     }
 
@@ -74,14 +80,44 @@ class CharacterRosterDialog() : BaseDialogFragment(R.layout.dialog_character_ros
         }
         viewModel.getBookCards(bookUrl) { cards ->
             if (!isAdded) return@getBookCards
-            val sorted = cards.sortedWith(
+            allCards = cards.sortedWith(
                 compareByDescending<CharacterCard> {
                     CharacterAnalyzer.parseRelations(it).size
                 }.thenBy { it.name }
             )
-            adapter.submit(sorted)
-            showEmpty(sorted.isEmpty())
+            val showSearch = allCards.size > 20
+            binding.etSearch.visible(showSearch)
+            if (!showSearch) binding.etSearch.setText("")
+            applyFilter()
         }
+    }
+
+    private fun applyFilter() {
+        val query = binding.etSearch.text?.toString()?.trim().orEmpty()
+        val filtered = if (query.isEmpty()) allCards else allCards.filter { matches(it, query) }
+        adapter.submit(filtered)
+        when {
+            allCards.isEmpty() -> {
+                binding.tvEmpty.setText(R.string.character_graph_empty)
+                showEmpty(true)
+            }
+            filtered.isEmpty() -> {
+                binding.tvEmpty.setText(R.string.character_search_empty)
+                showEmpty(true)
+            }
+            else -> showEmpty(false)
+        }
+    }
+
+    private fun matches(card: CharacterCard, query: String): Boolean {
+        val terms = query.split(' ', '\u3000').filter { it.isNotBlank() }
+        if (terms.isEmpty()) return true
+        val names = buildList {
+            add(card.name)
+            add(card.courtesyName)
+            addAll(CharacterAnalyzer.parseAliases(card))
+        }.filter { it.isNotBlank() }
+        return terms.all { term -> names.any { it.contains(term, ignoreCase = true) } }
     }
 
     private fun showEmpty(empty: Boolean) {

@@ -8,8 +8,11 @@ import io.legado.app.data.entities.CharacterCard
 import io.legado.app.data.entities.CharacterScan
 import io.legado.app.help.ai.CharacterAnalyzer
 import io.legado.app.help.ai.CharacterCorpus
+import io.legado.app.help.ai.CharacterRelation
 
 class CharacterViewModel(application: Application) : BaseViewModel(application) {
+
+    enum class AnalyzeOutcome { UPDATED, UP_TO_DATE, NO_NEW_CONTENT }
 
     private val gson = Gson()
 
@@ -26,33 +29,78 @@ class CharacterViewModel(application: Application) : BaseViewModel(application) 
     fun analyze(
         context: CharacterAnalyzer.Context,
         bookUrl: String,
-        onSuccess: (CharacterCard) -> Unit,
+        forceFull: Boolean = false,
+        onSuccess: (CharacterCard, AnalyzeOutcome) -> Unit,
         onError: (Throwable) -> Unit
     ) {
         execute {
-            val enriched = if (bookUrl.isNotEmpty() && context.corpus.isEmpty()) {
-                context.copy(
-                    corpus = CharacterCorpus.build(
-                        bookUrl,
-                        context.chapterIndex,
-                        context.pageText,
-                        context.selectedText
-                    )
-                )
-            } else {
-                context
+            val old = if (bookUrl.isNotEmpty() && context.selectedText.isNotBlank()) {
+                appDb.characterCardDao.getByNameOrAlias(bookUrl, context.selectedText.trim())
+            } else null
+            when {
+                !forceFull && old != null && context.chapterIndex > old.spoilerChapterIndex -> {
+                    // 有新读章节：从上次分析章节处增量更新
+                    analyzeIncremental(context, old, bookUrl)
+                }
+                !forceFull && old != null && context.chapterIndex == old.spoilerChapterIndex -> {
+                    // 已分析到当前章节，无需重复调用模型
+                    old to AnalyzeOutcome.UP_TO_DATE
+                }
+                else -> {
+                    val enriched = if (bookUrl.isNotEmpty() && context.corpus.isEmpty()) {
+                        context.copy(
+                            corpus = CharacterCorpus.build(
+                                bookUrl,
+                                context.chapterIndex,
+                                context.pageText,
+                                context.selectedText
+                            )
+                        )
+                    } else {
+                        context
+                    }
+                    val card = CharacterAnalyzer.analyze(enriched)
+                    // 模型偶尔漏写关系：进度未回退时保留已有关系，避免全量刷新丢数据
+                    if (old != null && context.chapterIndex >= old.spoilerChapterIndex &&
+                        CharacterAnalyzer.parseRelations(card).isEmpty()
+                    ) {
+                        card.relationsJson = old.relationsJson
+                    }
+                    if (bookUrl.isNotEmpty()) {
+                        card.bookUrl = bookUrl
+                        appDb.characterCardDao.upsert(card)
+                    }
+                    card to AnalyzeOutcome.UPDATED
+                }
             }
-            val card = CharacterAnalyzer.analyze(enriched)
-            if (bookUrl.isNotEmpty()) {
-                card.bookUrl = bookUrl
-                appDb.characterCardDao.upsert(card)
-            }
-            card
         }.onSuccess {
-            onSuccess.invoke(it)
+            onSuccess.invoke(it.first, it.second)
         }.onError {
             onError.invoke(it)
         }
+    }
+
+    /** 新增章节未提及该人物时不调模型，直接返回旧卡（进度不前进，后续可再增量） */
+    private fun analyzeIncremental(
+        context: CharacterAnalyzer.Context,
+        old: CharacterCard,
+        bookUrl: String
+    ): Pair<CharacterCard, AnalyzeOutcome> {
+        val corpus = CharacterCorpus.build(
+            bookUrl,
+            context.chapterIndex,
+            context.pageText,
+            context.selectedText,
+            // 检索范围：上次分析章节前 10 章（衔接上下文）至当前章
+            startIndex = (old.spoilerChapterIndex - 10).coerceAtLeast(0),
+            freshSince = old.spoilerChapterIndex
+        )
+        if (corpus.isBlank()) return old to AnalyzeOutcome.NO_NEW_CONTENT
+        val incoming = CharacterAnalyzer.analyzeIncremental(context.copy(corpus = corpus), old)
+        val merged = mergeCard(old, incoming)
+        merged.bookUrl = bookUrl
+        appDb.characterCardDao.upsert(merged)
+        return merged to AnalyzeOutcome.UPDATED
     }
 
     fun getBookCards(bookUrl: String, onSuccess: (List<CharacterCard>) -> Unit) {
@@ -164,19 +212,17 @@ class CharacterViewModel(application: Application) : BaseViewModel(application) 
         if (incoming.identity.isNotBlank()) old.identity = incoming.identity
         if (incoming.personality.isNotBlank()) old.personality = incoming.personality
         if (incoming.status.isNotBlank()) old.status = incoming.status
+        if (incoming.resume.isNotBlank()) old.resume = incoming.resume
         old.aliases = gson.toJson(
             (CharacterAnalyzer.parseAliases(old) + CharacterAnalyzer.parseAliases(incoming))
                 .filter { it.isNotBlank() }
                 .distinct()
         )
-        val relations = CharacterAnalyzer.parseRelations(old).toMutableList()
-        CharacterAnalyzer.parseRelations(incoming).forEach { relation ->
-            val exists = relations.any {
-                it.target == relation.target && it.type == relation.type
-            }
-            if (!exists) relations.add(relation)
-        }
-        old.relationsJson = gson.toJson(relations)
+        // 同一对象关系以新值覆盖旧值，避免增量累积出重复条目
+        val relationsByTarget = LinkedHashMap<String, CharacterRelation>()
+        CharacterAnalyzer.parseRelations(old).forEach { relationsByTarget[it.target] = it }
+        CharacterAnalyzer.parseRelations(incoming).forEach { relationsByTarget[it.target] = it }
+        old.relationsJson = gson.toJson(relationsByTarget.values.toList())
         old.spoilerChapterIndex = incoming.spoilerChapterIndex
         old.spoilerChapterTitle = incoming.spoilerChapterTitle
         old.updatedAt = incoming.updatedAt

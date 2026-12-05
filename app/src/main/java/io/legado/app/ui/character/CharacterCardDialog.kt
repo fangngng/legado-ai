@@ -4,10 +4,15 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextPaint
 import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.text.style.URLSpan
+import android.graphics.Typeface
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -64,6 +69,7 @@ class CharacterCardDialog() : BaseDialogFragment(R.layout.dialog_character_card)
         }
         binding.tvTitle.text = name
         binding.tvRefresh.setOnClickListener { analyze(force = true) }
+        binding.tvFullAnalyze.setOnClickListener { analyze(force = true, forceFull = true) }
         binding.tvEdit.setOnClickListener { editCard() }
         binding.tvShare.setOnClickListener { shareCard() }
         binding.tvDelete.setOnClickListener { confirmDelete() }
@@ -76,7 +82,7 @@ class CharacterCardDialog() : BaseDialogFragment(R.layout.dialog_character_card)
             if (bookUrl.isEmpty()) {
                 toastOnUi(R.string.character_graph_empty)
             } else {
-                showDialogFragment(CharacterGraphDialog(bookUrl))
+                showDialogFragment(CharacterGraphDialog(bookUrl, currentCard?.name ?: name))
             }
         }
         loadCacheThenAnalyze()
@@ -105,7 +111,7 @@ class CharacterCardDialog() : BaseDialogFragment(R.layout.dialog_character_card)
         binding.tvProgress.text = ""
     }
 
-    private fun analyze(force: Boolean) {
+    private fun analyze(force: Boolean, forceFull: Boolean = false) {
         if (!AiClient.isConfigured) {
             showNotConfigured()
             return
@@ -126,10 +132,11 @@ class CharacterCardDialog() : BaseDialogFragment(R.layout.dialog_character_card)
         viewModel.analyze(
             context = context,
             bookUrl = book?.bookUrl ?: "",
-            onSuccess = { card ->
+            forceFull = forceFull,
+            onSuccess = { card, outcome ->
                 binding.rotateLoading.invisible()
                 binding.tvContent.visible()
-                render(card, fromCache = false)
+                render(card, fromCache = false, outcome = outcome)
             },
             onError = { e ->
                 binding.rotateLoading.invisible()
@@ -142,11 +149,21 @@ class CharacterCardDialog() : BaseDialogFragment(R.layout.dialog_character_card)
         )
     }
 
-    private fun render(card: CharacterCard, fromCache: Boolean) {
+    private fun render(
+        card: CharacterCard,
+        fromCache: Boolean,
+        outcome: CharacterViewModel.AnalyzeOutcome? = null
+    ) {
         currentCard = card
         binding.tvTitle.text = card.name.ifEmpty { name }
-        val state = if (fromCache) getString(R.string.character_cached)
-        else getString(R.string.character_updated)
+        val state = when {
+            fromCache -> getString(R.string.character_cached)
+            outcome == CharacterViewModel.AnalyzeOutcome.UP_TO_DATE ->
+                getString(R.string.character_uptodate)
+            outcome == CharacterViewModel.AnalyzeOutcome.NO_NEW_CONTENT ->
+                getString(R.string.character_no_new_content)
+            else -> getString(R.string.character_updated)
+        }
         val chapter = card.spoilerChapterTitle
         binding.tvProgress.text = buildString {
             append("${getString(R.string.character_status)}：")
@@ -192,6 +209,11 @@ class CharacterCardDialog() : BaseDialogFragment(R.layout.dialog_character_card)
                 append(escape(card.personality))
                 append("</p>")
             }
+            if (card.resume.isNotEmpty()) {
+                append("<p><b>${getString(R.string.character_resume)}：</b>")
+                append(escape(card.resume))
+                append("</p>")
+            }
             if (card.status.isNotEmpty()) {
                 append("<p><b>${getString(R.string.character_status)}：</b>")
                 append(escape(card.status))
@@ -214,7 +236,46 @@ class CharacterCardDialog() : BaseDialogFragment(R.layout.dialog_character_card)
             }
         }
         binding.tvContent.setHtml(html.ifEmpty { "<p>${getString(R.string.character_empty_result)}</p>" })
+        emphasizeLabels()
         bindRelationLinks()
+    }
+
+    /** 字段名加粗并用正文色突出，与内容区分 */
+    private fun emphasizeLabels() {
+        val text = SpannableStringBuilder(binding.tvContent.text ?: return)
+        val labelColor = ContextCompat.getColor(requireContext(), R.color.primaryText)
+        val labels = listOf(
+            R.string.character_aliases,
+            R.string.character_courtesy_name,
+            R.string.character_surname,
+            R.string.character_clan,
+            R.string.character_identity,
+            R.string.character_title,
+            R.string.character_personality,
+            R.string.character_resume,
+            R.string.character_status,
+            R.string.character_relations
+        ).map { getString(it) + "：" }
+        labels.forEach { label ->
+            var start = text.indexOf(label)
+            while (start >= 0) {
+                val end = start + label.length
+                text.setSpan(
+                    ForegroundColorSpan(labelColor), start, end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                text.setSpan(
+                    StyleSpan(Typeface.BOLD), start, end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                text.setSpan(
+                    RelativeSizeSpan(1.08f), start, end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                start = text.indexOf(label, end)
+            }
+        }
+        binding.tvContent.setText(text, TextView.BufferType.SPANNABLE)
     }
 
     /** 关系人名可点击，跳转到对应人物的人物卡 */
@@ -300,6 +361,9 @@ class CharacterCardDialog() : BaseDialogFragment(R.layout.dialog_character_card)
         }
         if (card.personality.isNotEmpty()) {
             append(getString(R.string.character_personality)).append("：").append(card.personality).append('\n')
+        }
+        if (card.resume.isNotEmpty()) {
+            append(getString(R.string.character_resume)).append("：").append(card.resume).append('\n')
         }
         if (card.status.isNotEmpty()) {
             append(getString(R.string.character_status)).append("：").append(card.status).append('\n')

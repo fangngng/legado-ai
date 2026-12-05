@@ -22,15 +22,17 @@ import io.legado.app.utils.viewbindingdelegate.viewBinding
  */
 class CharacterGraphDialog() : BaseDialogFragment(R.layout.dialog_character_graph) {
 
-    constructor(bookUrl: String) : this() {
+    constructor(bookUrl: String, focusName: String = "") : this() {
         arguments = Bundle().apply {
             putString("book_url", bookUrl)
+            putString("focus_name", focusName)
         }
     }
 
     private val viewModel by viewModels<CharacterViewModel>()
     private val binding by viewBinding(DialogCharacterGraphBinding::bind)
     private var scanning = false
+    private var focusName = ""
 
     override fun onStart() {
         super.onStart()
@@ -39,6 +41,7 @@ class CharacterGraphDialog() : BaseDialogFragment(R.layout.dialog_character_grap
 
     override fun onFragmentCreated(view: View, savedInstanceState: Bundle?) {
         val bookUrl = arguments?.getString("book_url").orEmpty()
+        focusName = arguments?.getString("focus_name").orEmpty()
         binding.tvSubtitle.text = getString(R.string.character_graph) + " · " +
                 (ReadBook.book?.name ?: "") + "\n" + getString(R.string.character_graph_hint)
         binding.tvClose.setOnClickListener { dismiss() }
@@ -118,6 +121,9 @@ class CharacterGraphDialog() : BaseDialogFragment(R.layout.dialog_character_grap
             }
             binding.graphView.visible()
             binding.graphView.setData(names, edges)
+            if (focusName.isNotEmpty()) {
+                binding.graphView.post { binding.graphView.focusNode(focusName) }
+            }
             binding.graphView.onNodeClick = { name ->
                 val cardDialog = CharacterCardDialog(name)
                 cardDialog.setOnDismissListener { loadGraph(bookUrl) }

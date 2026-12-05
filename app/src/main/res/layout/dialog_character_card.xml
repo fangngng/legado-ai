@@ -115,6 +115,19 @@
             android:textSize="13sp" />
 
         <TextView
+            android:id="@+id/tv_full_analyze"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:paddingStart="8dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="12dp"
+            android:text="@string/character_full_analyze"
+            android:textColor="@color/accent"
+            android:textSize="13sp" />
+
+        <TextView
             android:id="@+id/tv_edit"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

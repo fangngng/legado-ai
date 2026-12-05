@@ -19,9 +19,9 @@ object CharacterAnalyzer {
     private val relationListType = object : TypeToken<List<CharacterRelation>>() {}.type
 
     private const val SYSTEM_PROMPT = """你是一名小说阅读助手，负责整理人物档案。
-用户会提供书名、当前阅读进度、选中的文本，以及从第一章到当前章节的已读正文节选（可能较长且不连续）。
+用户会提供书名、当前阅读进度、选中的文本，以及从第一章到当前章节的已读正文节选（按时间顺序排列，围绕该人物出现位置截取，可能较长且不连续）。
 请先在上下文中定位「选中文本」所指的具体人物——选中文本可能是本名、姓氏称谓、字号、别称或职务称谓，需结合上下文判断具体是谁，再通读全部已读内容，综合整理该人物的完整档案。
-只依据提供的节选内容分析，未被收录的章节不要臆测。
+节选可能存在缺漏：人物早期或中段的部分经历可能未被收录，按已有材料整理即可，不要臆测未提供的内容。
 必须严格区分以下类别，不得混淆：
 - name：姓名，本名全名
 - surname：姓氏
@@ -30,10 +30,27 @@ object CharacterAnalyzer {
 - title：职务，即职位、头衔、官衔、门派职务等
 - clan：家族，即家族、门派、势力归属
 - identity：身份概述与阵营
+- status：近期处境。仅总结最近 200 章（即用户给出的「最近200章范围」）内该人物的经历与当前处境；范围之外的节选不要写入 status；若该范围内没有该人物的内容，则以节选中最近一次出现的情况简述并注明「近200章未出场」
+- resume：履历。从出场到当前的完整经历，按时间顺序叙述，尽量完整地覆盖全部节选（出身、投奔、任职、升迁、战事、结盟、伤病等关键节点），不要只写近期
+- relations：人际关系。列出与该人物关系密切的主要人物（通常 5～20 人），target 用本名或文中常见称呼；除非节选中确实没有其他人物，不要留空
 若原文中某类别未出现，对应字段输出空字符串或空数组，不要编造，也不要把某一类的内容填到另一类。
 绝不剧透当前进度之后的情节，只依据已读内容分析。
 输出严格的 JSON（不要 markdown 代码块，不要多余文字），格式：
-{"name":"","surname":"","courtesyName":"","aliases":[""],"title":"","clan":"","identity":"","personality":"性格一句话","status":"截至当前进度的处境与状态","relations":[{"target":"对方姓名","type":"关系类型","note":"关系说明"}]}"""
+{"name":"","surname":"","courtesyName":"","aliases":[""],"title":"","clan":"","identity":"","personality":"性格一句话","status":"最近200章内的处境与近况","resume":"从出场到当前按时间顺序的完整履历","relations":[{"target":"对方姓名","type":"关系类型","note":"关系说明"}]}"""
+
+    private const val INCREMENTAL_SYSTEM_PROMPT = """你是一名小说阅读助手，负责在已有的人物档案上做增量更新。
+用户会提供书名、当前阅读进度、该人物的已有档案（JSON），以及上次分析之后新增章节的节选（按时间顺序，围绕该人物出现位置截取）。
+请对照已有档案与新增节选，只输出发生变化的字段：
+- resumeAdd：新增经历。只叙述上次分析之后的新进展，按时间顺序；不要重复、改写或概括已有履历中已写过的内容；直接叙述经历，不要出现章节编号或「第X章」之类的范围说明；
+- 新增节选开头约 10 章是上次分析点之前的衔接内容（已有履历已覆盖），仅用于理解上下文，不要写入 resumeAdd；
+- status：近期处境。结合已有 status 与新增节选，更新为该人物最近 200 章范围内的处境与近况；
+- aliases：新增节选中出现的新别称、绰号、他人称呼（不含已有项）；
+- relations：新增或变化的人际关系（target 优先用已有档案中的称呼）；
+- surname/courtesyName/title/clan/identity/personality：仅当新增节选提供了更完整或更准确的信息时输出新值，否则留空字符串。
+若新增节选中没有该人物，所有字段留空，不要编造。
+绝不剧透当前进度之后的情节，也不要把某一类的内容填到另一类。
+输出严格的 JSON（不要 markdown 代码块，不要多余文字），格式：
+{"resumeAdd":"新增经历","status":"更新后的近期处境","aliases":[],"relations":[{"target":"对方姓名","type":"关系类型","note":"关系说明"}],"surname":"","courtesyName":"","title":"","clan":"","identity":"","personality":""}"""
 
     private const val BATCH_SYSTEM_PROMPT = """你是一名小说阅读助手，负责主动梳理人物档案与人物关系。
 用户会提供书名、当前阅读进度，以及从第一章到当前章节的已读正文节选（可能较长且不连续）。
@@ -94,15 +111,79 @@ object CharacterAnalyzer {
             if (context.chapterCount > 0) append(" / 共${context.chapterCount}章")
             if (context.chapterTitle.isNotEmpty()) append("「${context.chapterTitle}」")
             append("\n选中文本：${context.selectedText}")
+            val recentStart = (context.chapterIndex + 1 - 200).coerceAtLeast(1)
+            append("\n最近200章范围：第${recentStart}章至第${context.chapterIndex + 1}章（status 仅依据该范围内的节选总结）")
             val corpus = context.corpus.ifEmpty { context.pageText }
             if (corpus.isNotEmpty()) {
-                append("\n已读内容节选（第1章至第${context.chapterIndex + 1}章，部分章节可能未收录）：\n")
+                append("\n已读内容节选（第1章至第${context.chapterIndex + 1}章，按时间顺序，围绕该人物出现位置截取，部分章节未收录）：\n")
                 append(corpus)
             }
         }
         val content = AiClient.chat(SYSTEM_PROMPT, userPrompt)
         return parse(content, context)
     }
+
+    /**
+     * 增量分析：只分析上次分析之后的新增章节；resume 由代码把模型返回的新增经历续接到旧履历，
+     * 避免模型改写导致旧内容丢失
+     */
+    fun analyzeIncremental(context: Context, oldCard: CharacterCard): CharacterCard {
+        val userPrompt = buildString {
+            if (context.bookName.isNotEmpty()) append("书名：《${context.bookName}》")
+            if (context.author.isNotEmpty()) append(" 作者：${context.author}")
+            append("\n当前进度：第${context.chapterIndex + 1}章")
+            if (context.chapterCount > 0) append(" / 共${context.chapterCount}章")
+            if (context.chapterTitle.isNotEmpty()) append("「${context.chapterTitle}」")
+            append("\n选中文本：${context.selectedText}")
+            val recentStart = (context.chapterIndex + 1 - 200).coerceAtLeast(1)
+            append("\n最近200章范围：第${recentStart}章至第${context.chapterIndex + 1}章（status 结合已有状态与新增节选更新）")
+            val analyzedIndex = oldCard.spoilerChapterIndex + 1
+            append("\n上次分析进度：第${analyzedIndex}章")
+            if (oldCard.spoilerChapterTitle.isNotEmpty()) {
+                append("「${oldCard.spoilerChapterTitle}」")
+            }
+            append("\n已有档案（JSON）：\n")
+            append(cardJson(oldCard))
+            val corpus = context.corpus.ifEmpty { context.pageText }
+            if (corpus.isNotEmpty()) {
+                val overlapStart = (oldCard.spoilerChapterIndex - 10).coerceAtLeast(0) + 1
+                append("\n新增节选（第${overlapStart}章至第${context.chapterIndex + 1}章，按时间顺序，围绕该人物出现位置截取；第${analyzedIndex}章及之前为衔接内容）：\n")
+                append(corpus)
+            }
+        }
+        val content = AiClient.chat(INCREMENTAL_SYSTEM_PROMPT, userPrompt)
+        val json = extractJson(content)
+        val obj = runCatching {
+            gson.fromJson(json, com.google.gson.JsonObject::class.java)
+        }.getOrNull() ?: throw IllegalStateException("AI 返回无法解析：${content.take(200)}")
+        val card = parseCard(obj, context.selectedText, context.chapterIndex, context.chapterTitle)
+        val resumeAdd = obj.get("resumeAdd")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+        card.resume = joinResume(oldCard.resume, resumeAdd)
+        return card
+    }
+
+    private fun joinResume(old: String, add: String): String {
+        val addition = add.trim()
+        if (addition.isEmpty()) return old
+        val base = old.trim()
+        if (base.isEmpty()) return addition
+        return base + "\n" + addition
+    }
+
+    private fun cardJson(card: CharacterCard): String =
+        gson.toJson(com.google.gson.JsonObject().apply {
+            addProperty("name", card.name)
+            addProperty("surname", card.surname)
+            addProperty("courtesyName", card.courtesyName)
+            add("aliases", gson.toJsonTree(parseAliases(card)))
+            addProperty("title", card.title)
+            addProperty("clan", card.clan)
+            addProperty("identity", card.identity)
+            addProperty("personality", card.personality)
+            addProperty("status", card.status)
+            addProperty("resume", card.resume)
+            add("relations", gson.toJsonTree(parseRelations(card)))
+        })
 
     data class BatchContext(
         val bookName: String = "",
@@ -212,6 +293,7 @@ object CharacterAnalyzer {
             identity = str("identity"),
             personality = str("personality"),
             status = str("status"),
+            resume = str("resume"),
             relationsJson = gson.toJson(relations),
             spoilerChapterIndex = chapterIndex,
             spoilerChapterTitle = chapterTitle,

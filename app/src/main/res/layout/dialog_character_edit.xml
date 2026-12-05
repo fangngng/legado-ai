@@ -165,6 +165,21 @@
                 </io.legado.app.ui.widget.text.TextInputLayout>
 
                 <io.legado.app.ui.widget.text.TextInputLayout
+                    android:id="@+id/til_resume"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/character_resume">
+
+                    <io.legado.app.lib.theme.view.ThemeEditText
+                        android:id="@+id/et_resume"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:importantForAutofill="no"
+                        android:inputType="textMultiLine"
+                        android:maxLines="4" />
+                </io.legado.app.ui.widget.text.TextInputLayout>
+
+                <io.legado.app.ui.widget.text.TextInputLayout
                     android:id="@+id/til_status"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

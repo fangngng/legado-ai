@@ -39,6 +39,30 @@
             app:layout_constraintTop_toBottomOf="@id/tv_title"
             tools:text="晋末长剑" />
 
+        <io.legado.app.lib.theme.view.ThemeEditText
+            android:id="@+id/et_search"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_searchview"
+            android:hint="@string/character_search_hint"
+            android:imeOptions="actionSearch"
+            android:importantForAutofill="no"
+            android:inputType="text"
+            android:maxLines="1"
+            android:paddingStart="14dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="8dp"
+            android:textColor="@color/primaryText"
+            android:textColorHint="@color/secondaryText"
+            android:textSize="14sp"
+            android:visibility="gone"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/tv_subtitle"
+            tools:visibility="visible" />
+
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rv_characters"
             android:layout_width="0dp"
@@ -48,7 +72,7 @@
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintHeight_max="440dp"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/tv_subtitle" />
+            app:layout_constraintTop_toBottomOf="@id/et_search" />
 
         <TextView
             android:id="@+id/tv_empty"
@@ -98,6 +122,16 @@
                 android:layout_width="0dp"
                 android:layout_height="1dp"
                 android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/tv_map"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:padding="12dp"
+                android:text="@string/character_map"
+                android:textColor="@color/accent"
+                android:textSize="14sp" />
 
             <TextView
                 android:id="@+id/tv_graph"

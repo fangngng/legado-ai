@@ -108,6 +108,24 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
     private var scale = 1f
     private var offsetX = 0f
     private var offsetY = 0f
+    private var focusedName: String? = null
+
+    private val focusRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accentColor
+        style = Paint.Style.STROKE
+    }
+
+    /** 聚焦指定人物：高亮该节点并居中缩放到局部可读比例 */
+    fun focusNode(name: String) {
+        val node = nodeMap[name] ?: return
+        if (width == 0 || height == 0) return
+        focusedName = node.name
+        val target = (defaultScale * 1.6f).coerceIn(1.2f, 3f)
+        scale = target
+        offsetX = -(node.x - width / 2f) * target
+        offsetY = -(node.y - height / 2f) * target
+        invalidate()
+    }
 
     fun setData(nodeNames: List<String>, edges: List<Edge>) {
         val nodes = nodeNames.distinct().map { Node(it) }
@@ -157,10 +175,10 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
     }
 
     private fun rawRadius(node: Node, maxDegree: Int): Float =
-        (7f + 11f * node.degree / maxDegree) * density
+        (8.5f + 11.5f * node.degree / maxDegree) * density
 
     private fun nameTextSize(node: Node, maxDegree: Int): Float =
-        (10.5f + 3.5f * node.degree / maxDegree) * density
+        (11.5f + 3.5f * node.degree / maxDegree) * density
 
     private fun resetTransform() {
         scale = defaultScale
@@ -427,17 +445,30 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
         canvas.save()
         canvas.translate(offsetX, offsetY)
         canvas.scale(scale, scale, centerX, centerY)
+        // 关系线屏幕宽度恒定：缩放时按 inverseScale 变细，不会随放大变粗
+        val edgeStroke = 0.7f * density / scale
         edgeList.forEach { edge ->
             val from = nodeMap[edge.from] ?: return@forEach
             val to = nodeMap[edge.to] ?: return@forEach
-            canvas.drawLine(from.x, from.y, to.x, to.y, edgePaint(colorForType(edge.type)))
+            val paint = edgePaint(colorForType(edge.type))
+            paint.strokeWidth = edgeStroke
+            canvas.drawLine(from.x, from.y, to.x, to.y, paint)
         }
         val inverseScale = 1f / scale
         nodeStrokePaint.strokeWidth = 1.4f * density * inverseScale
+        val focusedNode = focusedName?.let { nodeMap[it] }
         nodeList.forEach { node ->
+            if (node === focusedNode) return@forEach
             val r = screenRadius(node) * inverseScale
             canvas.drawCircle(node.x, node.y, r, nodeFillPaint)
             canvas.drawCircle(node.x, node.y, r, nodeStrokePaint)
+        }
+        focusedNode?.let { node ->
+            val r = screenRadius(node) * inverseScale
+            canvas.drawCircle(node.x, node.y, r, nodeFillPaint)
+            canvas.drawCircle(node.x, node.y, r, nodeStrokePaint)
+            focusRingPaint.strokeWidth = 2.5f * density * inverseScale
+            canvas.drawCircle(node.x, node.y, r + 3.5f * density * inverseScale, focusRingPaint)
         }
         canvas.restore()
 
@@ -453,7 +484,31 @@ class CharacterGraphView(context: Context, attrs: AttributeSet? = null) :
         // 节点名称：屏幕空间字号随关系数放大，碰撞则跳过（放大后逐一显现）
         labelRects.clear()
         val maxDegree = nodeList.maxOf { it.degree }.coerceAtLeast(1)
+        // 聚焦人物名称优先放置：下→上→右→左取第一个不压节点/标签的位置，都放不下则强制放下方
+        screens.firstOrNull { it.node === focusedNode }?.let { ns ->
+            namePaint.textSize = nameTextSize(ns.node, maxDegree)
+            val text = fitLabel(ns.node)
+            val halfW = namePaint.measureText(text) / 2f + 3.5f * density
+            val gap = 2.5f * density
+            val sideGap = 6f * density
+            val below = ns.y + ns.radius + gap + namePaint.textSize
+            val above = ns.y - ns.radius - gap - 1.5f * density
+            val midY = ns.y + namePaint.textSize / 3f
+            val candidates = listOf(
+                Pair(ns.x, below),
+                Pair(ns.x, above),
+                Pair(ns.x + ns.radius + sideGap + halfW, midY),
+                Pair(ns.x - ns.radius - sideGap - halfW, midY)
+            )
+            val spot = candidates.firstOrNull { (cx, bl) ->
+                buildChipRect(text, cx, bl, namePaint)
+                !intersectsAnyLabel(chipRect) && !intersectsAnyNode(chipRect, screens)
+            } ?: Pair(ns.x, below)
+            labelRects.add(RectF(buildChipRect(text, spot.first, spot.second, namePaint)))
+            drawChip(canvas, text, spot.first, spot.second, namePaint)
+        }
         screens.sortedByDescending { it.node.degree }.forEach { ns ->
+            if (ns.node === focusedNode) return@forEach
             namePaint.textSize = nameTextSize(ns.node, maxDegree)
             val baseline = ns.y + ns.radius + 2.5f * density + namePaint.textSize
             if (baseline - namePaint.textSize < -4 || baseline > height + 4) return@forEach

@@ -54,6 +54,7 @@ class CharacterEditDialog() : BaseDialogFragment(R.layout.dialog_character_edit,
         binding.etClan.setText(card.clan)
         binding.etIdentity.setText(card.identity)
         binding.etPersonality.setText(card.personality)
+        binding.etResume.setText(card.resume)
         binding.etStatus.setText(card.status)
         binding.tvCancel.setOnClickListener { dismiss() }
         binding.tvSave.setOnClickListener { save(card) }
@@ -73,6 +74,7 @@ class CharacterEditDialog() : BaseDialogFragment(R.layout.dialog_character_edit,
         original.clan = binding.etClan.text?.toString()?.trim().orEmpty()
         original.identity = binding.etIdentity.text?.toString()?.trim().orEmpty()
         original.personality = binding.etPersonality.text?.toString()?.trim().orEmpty()
+        original.resume = binding.etResume.text?.toString()?.trim().orEmpty()
         original.status = binding.etStatus.text?.toString()?.trim().orEmpty()
         original.updatedAt = System.currentTimeMillis()
         execute {
