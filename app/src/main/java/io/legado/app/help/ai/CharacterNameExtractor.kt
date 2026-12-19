@@ -15,7 +15,9 @@ object CharacterNameExtractor {
         "漆雕", "乐正", "壤驷", "夹谷", "宰父", "第五", "乞伏", "秃发", "沮渠", "北宫"
     )
 
-    private val compoundFirstChars = compoundSurnames.map { it[0] }.toHashSet()
+    private val compoundFirstFlags = BooleanArray(0x10000).also { flags ->
+        compoundSurnames.forEach { flags[it[0].code] = true }
+    }
 
     private val singleSurnames = (
         "赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜" +
@@ -31,6 +33,10 @@ object CharacterNameExtractor {
             "习艾鱼容向古易慎戈廖庾终暨居衡步耿满弘匡国文寇广禄沃利蔚越隆师" +
             "巩聂晁融冷辛简饶曾沙鞠丰巢关蒯相查后荆红游竺权盖益桓苻"
         ).toHashSet()
+
+    private val singleSurnameFlags = BooleanArray(0x10000).also { flags ->
+        singleSurnames.forEach { flags[it.code] = true }
+    }
 
     /** 不宜作为名字（后两字）的常见功能字/虚词，避免「刘舆是」「唐剑则」这类截断 */
     private val blockedGivenChars = (
@@ -76,7 +82,7 @@ object CharacterNameExtractor {
             while (i < n) {
                 val c = text[i]
                 var surnameLen = 0
-                if (c in compoundFirstChars) {
+                if (compoundFirstFlags[c.code]) {
                     for (s in compoundSurnames) {
                         if (s[0] == c && text.startsWith(s, i)) {
                             surnameLen = s.length
@@ -84,7 +90,7 @@ object CharacterNameExtractor {
                         }
                     }
                 }
-                if (surnameLen == 0 && c in singleSurnames) surnameLen = 1
+                if (surnameLen == 0 && singleSurnameFlags[c.code]) surnameLen = 1
                 if (surnameLen == 0) {
                     i++
                     continue

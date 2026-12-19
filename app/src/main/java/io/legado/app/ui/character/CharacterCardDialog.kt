@@ -127,24 +127,44 @@ class CharacterCardDialog() : BaseDialogFragment(R.layout.dialog_character_card)
             selectedText = name,
             pageText = pageText
         )
+        val previousProgress = binding.tvProgress.text
+        binding.tvProgress.text = getString(R.string.character_analyzing)
         binding.rotateLoading.visible()
         if (!force) binding.tvContent.gone()
+        val progressRoot = binding.root
+        var lastShown = 0
         viewModel.analyze(
             context = context,
             bookUrl = book?.bookUrl ?: "",
             forceFull = forceFull,
+            onProgress = { chars ->
+                if (chars - lastShown >= 40) {
+                    lastShown = chars
+                    progressRoot.post {
+                        if (isAdded && view != null) {
+                            binding.tvProgress.text =
+                                getString(R.string.character_analyzing_progress, chars)
+                        }
+                    }
+                }
+            },
             onSuccess = { card, outcome ->
-                binding.rotateLoading.invisible()
-                binding.tvContent.visible()
-                render(card, fromCache = false, outcome = outcome)
+                if (isAdded && view != null) {
+                    binding.rotateLoading.invisible()
+                    binding.tvContent.visible()
+                    render(card, fromCache = false, outcome = outcome)
+                }
             },
             onError = { e ->
-                binding.rotateLoading.invisible()
-                binding.tvContent.visible()
-                val hint = e.localizedMessage ?: "ERROR"
-                binding.tvContent.setHtml(
-                    "<p><b>${getString(R.string.analysis_failed)}</b></p><p>${escape(hint)}</p>"
-                )
+                if (isAdded && view != null) {
+                    binding.rotateLoading.invisible()
+                    binding.tvProgress.text = previousProgress
+                    binding.tvContent.visible()
+                    val hint = e.localizedMessage ?: "ERROR"
+                    binding.tvContent.setHtml(
+                        "<p><b>${getString(R.string.analysis_failed)}</b></p><p>${escape(hint)}</p>"
+                    )
+                }
             }
         )
     }
@@ -187,6 +207,11 @@ class CharacterCardDialog() : BaseDialogFragment(R.layout.dialog_character_card)
             if (card.surname.isNotEmpty()) {
                 append("<p><b>${getString(R.string.character_surname)}：</b>")
                 append(escape(card.surname))
+                append("</p>")
+            }
+            if (card.regime.isNotEmpty()) {
+                append("<p><b>${getString(R.string.character_regime)}：</b>")
+                append(escape(card.regime))
                 append("</p>")
             }
             if (card.clan.isNotEmpty()) {
@@ -248,6 +273,7 @@ class CharacterCardDialog() : BaseDialogFragment(R.layout.dialog_character_card)
             R.string.character_aliases,
             R.string.character_courtesy_name,
             R.string.character_surname,
+            R.string.character_regime,
             R.string.character_clan,
             R.string.character_identity,
             R.string.character_title,
@@ -349,6 +375,9 @@ class CharacterCardDialog() : BaseDialogFragment(R.layout.dialog_character_card)
         }
         if (card.surname.isNotEmpty()) {
             append(getString(R.string.character_surname)).append("：").append(card.surname).append('\n')
+        }
+        if (card.regime.isNotEmpty()) {
+            append(getString(R.string.character_regime)).append("：").append(card.regime).append('\n')
         }
         if (card.clan.isNotEmpty()) {
             append(getString(R.string.character_clan)).append("：").append(card.clan).append('\n')

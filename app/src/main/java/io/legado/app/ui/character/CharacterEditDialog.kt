@@ -10,6 +10,7 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.CharacterCard
 import io.legado.app.databinding.DialogCharacterEditBinding
 import io.legado.app.help.ai.CharacterAnalyzer
+import io.legado.app.help.ai.CharacterNameIndex
 import io.legado.app.utils.setLayout
 import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.viewbindingdelegate.viewBinding
@@ -51,6 +52,7 @@ class CharacterEditDialog() : BaseDialogFragment(R.layout.dialog_character_edit,
         binding.etCourtesy.setText(card.courtesyName)
         binding.etAliases.setText(CharacterAnalyzer.parseAliases(card).joinToString("、"))
         binding.etTitle.setText(card.title)
+        binding.etRegime.setText(card.regime)
         binding.etClan.setText(card.clan)
         binding.etIdentity.setText(card.identity)
         binding.etPersonality.setText(card.personality)
@@ -71,6 +73,7 @@ class CharacterEditDialog() : BaseDialogFragment(R.layout.dialog_character_edit,
         original.courtesyName = binding.etCourtesy.text?.toString()?.trim().orEmpty()
         original.aliases = gson.toJson(aliases)
         original.title = binding.etTitle.text?.toString()?.trim().orEmpty()
+        original.regime = binding.etRegime.text?.toString()?.trim().orEmpty()
         original.clan = binding.etClan.text?.toString()?.trim().orEmpty()
         original.identity = binding.etIdentity.text?.toString()?.trim().orEmpty()
         original.personality = binding.etPersonality.text?.toString()?.trim().orEmpty()
@@ -83,6 +86,7 @@ class CharacterEditDialog() : BaseDialogFragment(R.layout.dialog_character_edit,
                     appDb.characterCardDao.deleteByName(original.bookUrl, oldName)
                 }
                 appDb.characterCardDao.upsert(original)
+                CharacterNameIndex.refresh(original.bookUrl)
             }
             original
         }.onSuccess { updated ->

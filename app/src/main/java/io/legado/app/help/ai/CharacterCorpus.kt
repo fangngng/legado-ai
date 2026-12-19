@@ -30,6 +30,46 @@ object CharacterCorpus {
 
     data class ScanCorpus(val names: List<String>, val evidence: String)
 
+    /** 章节正文内存缓存：同一本书的连续人物分析/智能梳理避免重复读盘（按总字符数封顶淘汰最久未用章节） */
+    private const val CHAPTER_CACHE_MAX_CHARS = 3_000_000
+    private val chapterCache = LinkedHashMap<String, String>(256, 0.75f, true)
+    private var chapterCacheChars = 0
+    private val chapterCacheLock = Any()
+
+    private fun cachedContent(book: Book, chapter: BookChapter): String? {
+        val key = book.bookUrl + "\u0000" + chapter.index
+        synchronized(chapterCacheLock) {
+            chapterCache[key]?.let { return it }
+        }
+        val text = contentOf(book, chapter) ?: return null
+        synchronized(chapterCacheLock) {
+            chapterCache[key] = text
+            chapterCacheChars += text.length
+            val iterator = chapterCache.entries.iterator()
+            while (chapterCacheChars > CHAPTER_CACHE_MAX_CHARS && iterator.hasNext()) {
+                val entry = iterator.next()
+                iterator.remove()
+                chapterCacheChars -= entry.value.length
+            }
+        }
+        return text
+    }
+
+    /** 从最近阅读范围本地抽取人名候选（用于正文中未建档人名的波浪下划线提示） */
+    fun buildNameCandidates(bookUrl: String, curIndex: Int, limit: Int = 80): List<String> {
+        if (bookUrl.isEmpty() || curIndex < 0) return emptyList()
+        val book = appDb.bookDao.getBook(bookUrl) ?: return emptyList()
+        val chapters = appDb.bookChapterDao.getChapterList(bookUrl, 0, curIndex)
+        if (chapters.isEmpty()) return emptyList()
+        val texts = ArrayList<String>()
+        for (chapter in scanRange(chapters)) {
+            val text = cachedContent(book, chapter)?.takeIf { it.isNotEmpty() } ?: continue
+            texts.add(text)
+        }
+        if (texts.isEmpty()) return emptyList()
+        return CharacterNameExtractor.extract(texts, limit)
+    }
+
     /**
      * 两阶段梳理的语料：先本地提取人名候选，再围绕候选出现位置组织证据窗口。
      */
@@ -40,7 +80,7 @@ object CharacterCorpus {
         if (chapters.isEmpty()) return null
         val texts = ArrayList<Pair<BookChapter, String>>()
         for (chapter in scanRange(chapters)) {
-            val text = contentOf(book, chapter)?.takeIf { it.isNotEmpty() } ?: continue
+            val text = cachedContent(book, chapter)?.takeIf { it.isNotEmpty() } ?: continue
             texts.add(chapter to text)
         }
         if (texts.isEmpty()) return null
@@ -56,7 +96,8 @@ object CharacterCorpus {
         names: List<String>
     ): String {
         val nameSet = HashSet(names)
-        val firstChars = names.map { it[0] }.toHashSet()
+        val firstCharFlags = BooleanArray(0x10000)
+        names.forEach { firstCharFlags[it[0].code] = true }
         val budget = minOf(AiClient.contextChars, EVIDENCE_MAX_CHARS)
         val half = budget / 2
         val sb = StringBuilder()
@@ -65,7 +106,7 @@ object CharacterCorpus {
         fun add(chapter: BookChapter, text: String, maxLen: Int) {
             if (chapter.index in added || sb.length >= budget) return
             val appended = appendChapterEvidence(
-                sb, chapter, text, nameSet, firstChars, maxLen, budget
+                sb, chapter, text, nameSet, firstCharFlags, maxLen, budget
             )
             if (appended) added.add(chapter.index)
         }
@@ -90,7 +131,7 @@ object CharacterCorpus {
         chapter: BookChapter,
         text: String,
         nameSet: Set<String>,
-        firstChars: Set<Char>,
+        firstCharFlags: BooleanArray,
         maxLen: Int,
         budget: Int
     ): Boolean {
@@ -99,7 +140,7 @@ object CharacterCorpus {
         var i = 0
         var covered = 0
         while (i < text.length && covered < maxLen + 800 && windows.size < 40) {
-            if (text[i] in firstChars) {
+            if (firstCharFlags[text[i].code]) {
                 var hit = 0
                 for (len in 2..4) {
                     if (i + len <= text.length && text.substring(i, i + len) in nameSet) {
@@ -190,7 +231,7 @@ object CharacterCorpus {
 
         // 1) 当前章：围绕选区位置截取（增量模式下未提及该人物则不收录）
         val current = chapters.last()
-        val currentText = contentOf(book, current)
+        val currentText = cachedContent(book, current)
             ?: pageText.takeIf { it.isNotEmpty() }
         val currentMentioned = currentText != null && terms.any { currentText.contains(it) }
         if (currentText != null && (!incremental || currentMentioned)) {
@@ -206,7 +247,7 @@ object CharacterCorpus {
             for (chapter in chapters) {
                 if (chapter.index < scanStart) continue
                 if (chapter.index == current.index) continue
-                val text = contentOf(book, chapter) ?: continue
+                val text = cachedContent(book, chapter) ?: continue
                 val windows = hitWindows(text, terms)
                 if (windows.isNotEmpty()) hits.add(HitChapter(chapter, text, windows))
             }
@@ -237,20 +278,20 @@ object CharacterCorpus {
             // 4) 无命中回退：第一章 + 最近章节（保持原行为）
             val first = chapters.first()
             if (first.index == 0 && first.index != current.index) {
-                val text = contentOf(book, first)?.trim().orEmpty()
+                val text = cachedContent(book, first)?.trim().orEmpty()
                 put(first, clipAroundTerms(text, terms, minOf(FIRST_CHAPTER_CHARS, remaining)))
             }
             for (chapter in chapters.asReversed()) {
                 if (remaining <= 40) break
                 if (chapter.index in picked) continue
-                val text = contentOf(book, chapter)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                val text = cachedContent(book, chapter)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
                 put(chapter, clipAroundTerms(text, terms, minOf(MATCH_WINDOW_CHARS, remaining)))
             }
         } else if (!incremental && remaining > FIRST_CHAPTER_CHARS) {
             // 命中已覆盖履历、预算仍充裕时补入第一章背景
             val first = chapters.first()
             if (first.index == 0 && first.index !in picked) {
-                val text = contentOf(book, first)?.trim().takeIf { !it.isNullOrEmpty() }
+                val text = cachedContent(book, first)?.trim().takeIf { !it.isNullOrEmpty() }
                 if (text != null) put(first, clipAroundTerms(text, terms, FIRST_CHAPTER_CHARS))
             }
         }
@@ -288,32 +329,22 @@ object CharacterCorpus {
     /** 返回章节内所有提及窗口（合并重叠） */
     private fun hitWindows(text: String, terms: List<String>): List<IntRange> {
         if (text.isEmpty() || terms.isEmpty()) return emptyList()
-        val firstChars = terms.map { it[0] }.toHashSet()
-        val windows = ArrayList<IntRange>()
-        var i = 0
-        while (i < text.length && windows.size < HIT_MAX_WINDOWS) {
-            if (text[i] in firstChars) {
-                var hitLen = 0
-                for (term in terms) {
-                    if (i + term.length <= text.length && text.startsWith(term, i)) {
-                        hitLen = term.length
-                        break
-                    }
-                }
-                if (hitLen > 0) {
-                    val start = (i - HIT_WINDOW_BEFORE).coerceAtLeast(0)
-                    val end = (i + hitLen + HIT_WINDOW_AFTER).coerceAtMost(text.length)
-                    windows.add(start until end)
-                    i = end
-                    continue
-                }
+        val raw = ArrayList<IntRange>()
+        for (term in terms) {
+            var from = 0
+            while (raw.size < HIT_MAX_WINDOWS) {
+                val i = text.indexOf(term, from)
+                if (i < 0) break
+                val start = (i - HIT_WINDOW_BEFORE).coerceAtLeast(0)
+                val end = (i + term.length + HIT_WINDOW_AFTER).coerceAtMost(text.length)
+                raw.add(start until end)
+                from = i + term.length
             }
-            i++
         }
-        if (windows.isEmpty()) return emptyList()
-        val sorted = windows.sortedBy { it.first }
+        if (raw.isEmpty()) return emptyList()
+        raw.sortBy { it.first }
         val merged = ArrayList<IntRange>()
-        for (w in sorted) {
+        for (w in raw) {
             val last = merged.lastOrNull()
             if (last != null && w.first <= last.last + 1) {
                 merged[merged.size - 1] = last.first..maxOf(last.last, w.last)

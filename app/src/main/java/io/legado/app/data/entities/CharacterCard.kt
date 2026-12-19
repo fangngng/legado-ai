@@ -24,6 +24,8 @@ data class CharacterCard(
     var title: String = "",
     @ColumnInfo(defaultValue = "''")
     var clan: String = "",
+    @ColumnInfo(defaultValue = "''")
+    var regime: String = "",
     var identity: String = "",
     var personality: String = "",
     var status: String = "",

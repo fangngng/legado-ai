@@ -120,6 +120,21 @@
                 </io.legado.app.ui.widget.text.TextInputLayout>
 
                 <io.legado.app.ui.widget.text.TextInputLayout
+                    android:id="@+id/til_regime"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/character_regime">
+
+                    <io.legado.app.lib.theme.view.ThemeEditText
+                        android:id="@+id/et_regime"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:importantForAutofill="no"
+                        android:inputType="text"
+                        android:maxLines="1" />
+                </io.legado.app.ui.widget.text.TextInputLayout>
+
+                <io.legado.app.ui.widget.text.TextInputLayout
                     android:id="@+id/til_clan"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

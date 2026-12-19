@@ -9,6 +9,7 @@ import androidx.annotation.Keep
 import androidx.core.graphics.withTranslation
 import io.legado.app.R
 import io.legado.app.help.PaintPool
+import io.legado.app.help.ai.CharacterNameIndex
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.ui.book.read.page.ContentTextView
@@ -57,6 +58,8 @@ data class TextPage(
     var paddingTop = ChapterProvider.paddingTop
     var isCompleted = false
     var hasReadAloudSpan = false
+    /** 上次绘制时的人名索引版本，变化时刷新缓存重绘人名下划线 */
+    private var nameHighlightVersion: Long = -1L
 
     @JvmField
     var textChapter = emptyTextChapter
@@ -298,6 +301,11 @@ data class TextPage(
     }
 
     fun draw(view: ContentTextView, canvas: Canvas, relativeOffset: Float) {
+        val nameVersion = CharacterNameIndex.version
+        if (nameHighlightVersion != nameVersion) {
+            nameHighlightVersion = nameVersion
+            invalidateAll()
+        }
         if (AppConfig.optimizeRender) {
             render(view)
             canvas.withTranslation(0f, relativeOffset) {

@@ -8,9 +8,11 @@ import android.view.MotionEvent
 import android.view.View
 import io.legado.app.R
 import io.legado.app.data.entities.Bookmark
+import io.legado.app.help.ai.CharacterNameIndex
 import io.legado.app.help.config.AppConfig
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.book.read.page.delegate.PageDelegate
+import io.legado.app.ui.character.CharacterCardDialog
 import io.legado.app.ui.book.read.page.entities.TextLine
 import io.legado.app.ui.book.read.page.entities.TextPage
 import io.legado.app.ui.book.read.page.entities.TextPos
@@ -60,6 +62,10 @@ class ContentTextView(context: Context, attrs: AttributeSet?) : View(context, at
     private var autoPager: AutoPager? = null
     private var isScroll = false
     private val renderRunnable by lazy { Runnable { preRenderPage() } }
+    private val nameIndexListener: () -> Unit = {
+        textPage.invalidateAll()
+        postInvalidate()
+    }
 
     //绘制图片的paint
     val imagePaint by lazy {
@@ -72,11 +78,22 @@ class ContentTextView(context: Context, attrs: AttributeSet?) : View(context, at
         callBack = activity as CallBack
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        CharacterNameIndex.addListener(nameIndexListener)
+    }
+
+    override fun onDetachedFromWindow() {
+        CharacterNameIndex.removeListener(nameIndexListener)
+        super.onDetachedFromWindow()
+    }
+
     /**
      * 设置内容
      */
     fun setContent(textPage: TextPage) {
         this.textPage = textPage
+        CharacterNameIndex.ensureLoaded(ReadBook.book?.bookUrl.orEmpty(), textPage.chapterIndex)
         // 非滑动翻页动画需要同步重绘，不然翻页可能会出现闪烁
         if (isScroll) {
             postInvalidate()
@@ -247,6 +264,14 @@ class ContentTextView(context: Context, attrs: AttributeSet?) : View(context, at
                 is ImageColumn -> if (AppConfig.previewImageByClick) {
                     activity?.showDialogFragment(PhotoDialog(column.src))
                     handled = true
+                }
+
+                is TextColumn -> {
+                    val linkedName = textLine.linkedNameAt(textPos.columnIndex)
+                    if (linkedName != null) {
+                        activity?.showDialogFragment(CharacterCardDialog(linkedName))
+                        handled = true
+                    }
                 }
             }
         }

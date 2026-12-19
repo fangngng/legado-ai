@@ -130,13 +130,26 @@ class CharacterRosterDialog() : BaseDialogFragment(R.layout.dialog_character_ros
         scanning = true
         binding.tvScan.isEnabled = false
         binding.tvScan.text = getString(R.string.character_scanning)
+        val progressRoot = binding.root
+        var lastShown = 0
         viewModel.scanBook(
             bookUrl,
             ReadBook.durChapterIndex,
             ReadBook.chapterSize,
             ReadBook.curTextChapter?.chapter?.title.orEmpty(),
+            onProgress = { chars ->
+                if (chars - lastShown >= 40) {
+                    lastShown = chars
+                    progressRoot.post {
+                        if (isAdded && view != null && scanning) {
+                            binding.tvSubtitle.text =
+                                getString(R.string.character_scanning_progress, chars)
+                        }
+                    }
+                }
+            },
             onSuccess = { count ->
-                if (isAdded) {
+                if (isAdded && view != null) {
                     resetScanButton()
                     if (count > 0) {
                         toastOnUi(getString(R.string.character_scan_done, count))
@@ -147,7 +160,7 @@ class CharacterRosterDialog() : BaseDialogFragment(R.layout.dialog_character_ros
                 }
             },
             onError = { e ->
-                if (isAdded) {
+                if (isAdded && view != null) {
                     resetScanButton()
                     toastOnUi(getString(R.string.character_scan_failed, e.localizedMessage ?: "ERROR"))
                 }
@@ -159,6 +172,7 @@ class CharacterRosterDialog() : BaseDialogFragment(R.layout.dialog_character_ros
         scanning = false
         binding.tvScan.isEnabled = true
         binding.tvScan.text = getString(R.string.character_scan)
+        binding.tvSubtitle.text = ReadBook.book?.name.orEmpty()
     }
 
     private fun detailOf(card: CharacterCard): String {
@@ -168,6 +182,7 @@ class CharacterRosterDialog() : BaseDialogFragment(R.layout.dialog_character_ros
         } else if (card.identity.isNotBlank()) {
             parts.add(card.identity)
         }
+        if (card.regime.isNotBlank()) parts.add(card.regime)
         if (card.clan.isNotBlank()) parts.add(card.clan)
         val aliases = CharacterAnalyzer.parseAliases(card).filter { it.isNotBlank() }
         if (aliases.isNotEmpty()) parts.add(aliases.take(2).joinToString("、"))
