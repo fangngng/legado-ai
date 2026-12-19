@@ -93,26 +93,35 @@ object CharacterNameIndex {
                 .orEmpty()
             val indexed = buildIndexedTerms(cards)
             if (loadedBookUrl != bookUrl) return@execute
-            // 先应用已建档人名（快速），再后台抽取未建档候选，避免等待候选抽取
-            termsByFirstChar = buildTermMap(indexed, emptyMap())
+            val candidates = LinkedHashMap<String, String>()
+            fun addCandidate(raw: String) {
+                val term = raw.trim()
+                if (term.length < 2 || term in genericTerms) return
+                if (indexed.containsKey(term)) return
+                if (indexed.keys.any { indexedTerm ->
+                        indexedTerm.contains(term) || term.contains(indexedTerm)
+                    }) return
+                candidates.putIfAbsent(term, term)
+            }
+            // 已分析人物的关联人物（relations target）若尚未建档，优先作为波浪线候选，
+            // 不依赖词频即可标注，便于点击后补充分析
+            cards.forEach { card ->
+                CharacterAnalyzer.parseRelations(card).forEach { relation ->
+                    addCandidate(relation.target)
+                }
+            }
+            termsByFirstChar = buildTermMap(indexed, candidates)
             version++
             notifyListeners()
 
+            // 再后台抽取人名候选补充（较慢，不阻塞首批下划线显示）
             val names = runCatching {
                 CharacterCorpus.buildNameCandidates(bookUrl, chapterIndex)
             }.getOrNull().orEmpty()
             if (loadedBookUrl != bookUrl) return@execute
-            val candidates = HashMap<String, String>()
-            names.forEach { raw ->
-                val term = raw.trim()
-                if (term.length < 2 || term in genericTerms) return@forEach
-                if (indexed.containsKey(term)) return@forEach
-                if (indexed.keys.any { indexedTerm ->
-                        indexedTerm.contains(term) || term.contains(indexedTerm)
-                    }) return@forEach
-                candidates[term] = term
-            }
-            if (candidates.isEmpty()) return@execute
+            val before = candidates.size
+            names.forEach { addCandidate(it) }
+            if (candidates.size == before) return@execute
             termsByFirstChar = buildTermMap(indexed, candidates)
             version++
             notifyListeners()
